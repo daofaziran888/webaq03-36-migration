@@ -2,6 +2,7 @@ import * as sample from './sample'
 import * as project from './project'
 import * as reagent from './reagent'
 import * as instrument from './instrument'
+import * as calibration from './calibration'
 import * as analysis from './analysis'
 import * as curve from './curve'
 import * as qc from './qc'
@@ -22,6 +23,7 @@ const DOMAINS = {
   project,
   reagent,
   instrument,
+  calibration,
   analysis,
   curve,
   qc,

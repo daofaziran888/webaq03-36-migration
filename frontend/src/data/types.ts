@@ -18,6 +18,8 @@ export type ModuleMeta = {
   actions: string[]
   actionTargets: Record<string, string>
   hold?: { action: string; source: string; match_field: string; source_status: string; message: string } | null
+  /** 由系统按业务规则回填、登记表单中只读的字段。 */
+  readonlyFields?: string[]
   metrics: string[]
 }
 

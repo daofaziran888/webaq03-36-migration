@@ -9,6 +9,7 @@
 
 import { allRows, listRows, saveRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
+import { dayValue } from './calibration'
 
 // =====================================================
 // 类型定义
@@ -352,18 +353,26 @@ export function checkRoomAbnormal(): CrossFlowCheck[] {
 
 /**
  * 9. 仪器检定到期影响分析记录可靠性
- * instrument 检定日期距今 > 365 天视为到期
+ * 按检定时段判断：仪器在今天没有「已确认」且覆盖今日的时段，即视为检定失效。
+ * 只核对该仪器自身的时段，不会被另一台设备的检定期取代。
  */
 export function checkInstrumentCalibration(): CrossFlowCheck[] {
   const checks: CrossFlowCheck[] = []
   const instruments = listRows('instrument').filter((r) => r.status === '已确认')
-  const now = today()
-  const ms365Days = 365 * 24 * 60 * 60 * 1000
+  const periods = listRows('calibration')
 
   for (const i of instruments) {
-    const calDate = parseDate(String(i['检定日期'] ?? ''))
-    if (!calDate) continue
-    if (now.getTime() - calDate.getTime() <= ms365Days) continue
+    const instrumentNo = String(i['仪器编号'] ?? '').trim()
+    if (!instrumentNo) continue
+    const todayMs = dayValue(new Date().toISOString().slice(0, 10))
+    const covering = periods.some((p) => {
+      if (String(p['仪器编号'] ?? '').trim() !== instrumentNo || p.status !== '已确认') return false
+      const from = dayValue(String(p['检定日期'] ?? ''))
+      const until = dayValue(String(p['检定有效期至'] ?? ''))
+      if (Number.isNaN(from) || Number.isNaN(until)) return false
+      return todayMs >= from && todayMs <= until
+    })
+    if (covering) continue
 
     const analyses = listRows('analysis')
     checks.push({
@@ -372,7 +381,7 @@ export function checkInstrumentCalibration(): CrossFlowCheck[] {
       targetModule: 'analysis',
       type: '异常触发',
       summary: `仪器 ${i['仪器名称']} 检定已过期`,
-      detail: `仪器 ${i['仪器名称']}（编号 ${i['仪器编号']}）检定日期 ${i['检定日期']} 已超过一年，影响 ${analyses.length} 条分析记录的可靠性。`,
+      detail: `仪器 ${i['仪器名称']}（编号 ${instrumentNo}）当前没有已确认且在有效期内的检定时段，检定日期 ${i['检定日期']} 已超过有效期，影响 ${analyses.length} 条分析记录的可靠性。`,
       ok: false,
       triggerRowId: Number(i.id),
       affectedRowIds: analyses.map((a) => Number(a.id)),

@@ -75,7 +75,13 @@
         <h3>登记{{ meta.entity }}</h3>
         <label v-for="field in meta.fields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="meta.fields.slice(0, 3).includes(field)" />
+          <input
+            v-model="createValues[field]"
+            :data-testid="`create-${field}`"
+            :required="meta.fields.slice(0, 3).includes(field)"
+            :readonly="readonlyFields.includes(field)"
+            :placeholder="readonlyFields.includes(field) ? '系统按业务规则自动回填' : ''"
+          />
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
@@ -90,6 +96,84 @@
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
+
+    <!-- 仪器台账：检定时段迁移与有效依据面板 -->
+    <section v-if="meta.key === 'instrument'" class="calibration-panel" data-testid="calibration-panel">
+      <header class="cross-panel-head">
+        <h3>检定有效时段（多次时段版本）</h3>
+        <div class="cross-actions">
+          <button class="btn primary" data-testid="run-migration" type="button" @click="runMigration">
+            按存量登记编号恢复办理
+          </button>
+          <span class="migration-hint" data-testid="migration-hint">{{ migrationHint }}</span>
+        </div>
+      </header>
+      <p class="page-desc">
+        旧工作站的单检定日期记录原样保留在仪器登记中；每台仪器的检定依据按下方时段查询，
+        分析确认只采用「已确认」且覆盖分析日期的时段。
+      </p>
+      <div class="table-scroll"><table class="data-table">
+        <thead>
+          <tr>
+            <th>仪器编号</th>
+            <th>检定日期</th>
+            <th>检定有效期至</th>
+            <th>登记编号</th>
+            <th>检定依据</th>
+            <th>来源登记编号</th>
+            <th>办理状态</th>
+            <th>当前是否生效</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="period in calibrationRows"
+            :key="`cal-${String(period.id)}`"
+            :data-testid="`cal-row-${period.id}`"
+            :data-status="String(period.status)"
+          >
+            <td>{{ period['仪器编号'] }}</td>
+            <td>{{ period['检定日期'] }}</td>
+            <td>{{ period['检定有效期至'] }}</td>
+            <td>{{ period['登记编号'] }}</td>
+            <td>{{ period['检定依据'] }}</td>
+            <td>{{ period['来源登记编号'] || '—' }}</td>
+            <td>{{ period.status }}</td>
+            <td>{{ activePeriodNo(period) ? '生效中' : '未生效' }}</td>
+          </tr>
+          <tr v-if="!calibrationRows.length">
+            <td colspan="8" class="empty-state">暂无检定时段，可先执行存量迁移或登记新时段</td>
+          </tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <!-- 分析记录：逐行展示确认时实际采用的检定依据 -->
+    <section v-if="meta.key === 'analysis'" class="calibration-panel" data-testid="analysis-evidence-panel">
+      <header class="cross-panel-head"><h3>检定时段核对</h3></header>
+      <div class="table-scroll"><table class="data-table">
+        <thead>
+          <tr>
+            <th>登记编号</th>
+            <th>仪器编号</th>
+            <th>分析日期</th>
+            <th>当前状态</th>
+            <th>已签收的检定版本</th>
+            <th>现在按该日期真正采用的时段</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in rows" :key="`evi-${String(row.id)}`" :data-testid="`evidence-row-${row.id}`">
+            <td>{{ row['登记编号'] }}</td>
+            <td>{{ row['仪器编号'] || '—' }}</td>
+            <td>{{ row['分析日期'] || '—' }}</td>
+            <td>{{ row.status }}</td>
+            <td data-testid="snapshot-basis">{{ row['检定依据'] || '未确认（无有效依据不得确认）' }}</td>
+            <td data-testid="live-basis">{{ liveEvidenceLabel(row) }}</td>
+          </tr>
+        </tbody>
+      </table></div>
+    </section>
 
     <!-- 跨模块数据流面板 -->
     <section class="cross-panel" data-testid="cross-panel">
@@ -182,7 +266,9 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/local-service'
+import { ensureCalibrationMigration, listRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
+import { resolveCalibrationEvidence } from '@/domain/calibration'
 import {
   type CrossFlowAction,
   type CrossFlowResult,
@@ -198,9 +284,54 @@ const total = ref(0)
 const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
+const readonlyFields = meta.readonlyFields ?? []
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const calibrationRows = ref<EntryRow[]>([])
+const migrationHint = ref('')
+
+function reloadCalibrationPanel() {
+  if (props.moduleKey !== 'instrument') return
+  const before = calibrationRows.value.length
+  const migrated = ensureCalibrationMigration()
+  calibrationRows.value = [...migrated].sort(
+    (a, b) => String(a['仪器编号'] ?? '').localeCompare(String(b['仪器编号'] ?? ''))
+      || String(b['检定日期'] ?? '').localeCompare(String(a['检定日期'] ?? '')),
+  )
+  migrationHint.value = before && migrated.length > before
+    ? `本次恢复新增 ${migrated.length - before} 段时段`
+    : `共 ${migrated.length} 段检定时段（迁移可重复执行，不会重复生成）`
+}
+
+function runMigration() {
+  errorMessage.value = ''
+  try {
+    reloadCalibrationPanel()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '迁移失败'
+  }
+}
+
+function activePeriodNo(period: EntryRow): string {
+  const todayIso = new Date().toISOString().slice(0, 10)
+  const evidence = resolveCalibrationEvidence(
+    listRows('calibration'),
+    String(period['仪器编号'] ?? ''),
+    todayIso,
+  )
+  return evidence && evidence.period.id === period.id ? evidence.periodNo : ''
+}
+
+function liveEvidenceLabel(row: EntryRow): string {
+  const evidence = resolveCalibrationEvidence(
+    listRows('calibration'),
+    String(row['仪器编号'] ?? ''),
+    String(row['分析日期'] ?? ''),
+  )
+  if (!evidence) return '无已确认且在有效期内的时段'
+  return `${evidence.periodNo}（${evidence.validFrom} 至 ${evidence.validUntil}）`
+}
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -297,6 +428,7 @@ async function reload() {
     if (current !== requestNumber) return
     rows.value = payload.items
     total.value = payload.total
+    reloadCalibrationPanel()
   } catch (error) {
     if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
   }

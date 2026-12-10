@@ -88,6 +88,10 @@ function resetAll() {
     makeRow({ id: 1, status: '已确认', '仪器编号': 'I-001', '仪器名称': 'HPLC', '检定日期': '2026-01-01' }),
     makeRow({ id: 2, status: '已确认', '仪器编号': 'I-OLD', '仪器名称': 'GC', '检定日期': '2024-01-01' }),
   ])
+  seedModule('calibration', [
+    makeRow({ id: 1, status: '已确认', '仪器编号': 'I-001', '仪器名称': 'HPLC', '检定日期': '2026-01-01', '检定有效期至': '2026-12-31', '登记编号': 'CAL-T1' }),
+    makeRow({ id: 2, status: '已确认', '仪器编号': 'I-OLD', '仪器名称': 'GC', '检定日期': '2024-01-01', '检定有效期至': '2024-12-31', '登记编号': 'CAL-T2' }),
+  ])
   seedModule('waste', [
     makeRow({ id: 1, status: '草稿', '废液类别': '有机溶剂', '产生量': '300', '处置方式': '焚烧' }),
     makeRow({ id: 2, status: '已确认', '废液类别': '酸性废液', '产生量': '200', '处置方式': '中和' }),
@@ -236,18 +240,35 @@ describe('温湿度异常检查 (checkRoomAbnormal)', () => {
 })
 
 describe('仪器检定到期检查 (checkInstrumentCalibration)', () => {
-  it('检定到期应触发检查', () => {
+  it('没有覆盖今日的有效检定时段应触发检查', () => {
     const checks = checkInstrumentCalibration()
-    const old = checks.filter((c) => c.triggerRowId === 2) // 2024-01-01
+    const old = checks.filter((c) => c.triggerRowId === 2) // I-OLD 时段 2024 年已失效
     expect(old.length).toBe(1)
     expect(old[0].ok).toBe(false)
-    expect(old[0].detail).toContain('已超过')
+    expect(old[0].detail).toContain('检定时段')
   })
 
   it('有效检定不应触发检查', () => {
     const checks = checkInstrumentCalibration()
-    const valid = checks.filter((c) => c.triggerRowId === 1) // 2026-01-01
+    const valid = checks.filter((c) => c.triggerRowId === 1) // I-001 时段覆盖 2026 全年
     expect(valid.length).toBe(0)
+  })
+
+  it('待确认的新时段不能算作有效检定依据', () => {
+    seedModule('calibration', [
+      makeRow({ id: 1, status: '待确认', '仪器编号': 'I-001', '检定日期': '2026-01-01', '检定有效期至': '2026-12-31', '登记编号': 'CAL-DRAFT' }),
+    ])
+    const checks = checkInstrumentCalibration()
+    expect(checks.some((c) => c.triggerRowId === 1)).toBe(true)
+  })
+
+  it('一台设备失效不能由另一台设备的有效时段顶替', () => {
+    seedModule('calibration', [
+      makeRow({ id: 1, status: '已确认', '仪器编号': 'I-001', '检定日期': '2026-01-01', '检定有效期至': '2026-12-31', '登记编号': 'CAL-T1' }),
+    ])
+    const checks = checkInstrumentCalibration()
+    // I-OLD 仍然失效，不能因为 I-001 有有效时段就消掉 I-OLD 的检查项
+    expect(checks.some((c) => c.triggerRowId === 2)).toBe(true)
   })
 })
 
@@ -366,6 +387,7 @@ describe('边界情况', () => {
     seedModule('solution', [])
     seedModule('room', [])
     seedModule('instrument', [])
+    seedModule('calibration', [])
     seedModule('waste', [])
     seedModule('reagent', [])
     seedModule('review', [])

@@ -253,3 +253,10 @@ h2 {
 }
 .status-legend { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 10px; font-size: 12px; color: var(--muted); }
 .legend-item { background: #eef2f7; border-radius: 999px; padding: 2px 10px; }
+/* 检定时段迁移与分析依据面板 */
+.calibration-panel { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin: 18px 0; }
+.calibration-panel .cross-panel-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; }
+.calibration-panel h3 { margin: 0; font-size: 16px; }
+.calibration-panel .migration-hint { font-size: 12px; color: var(--muted); }
+.calibration-panel .data-table th { white-space: nowrap; }
+.create-field input[readonly] { background: #eef2f0; color: var(--muted); cursor: not-allowed; }
